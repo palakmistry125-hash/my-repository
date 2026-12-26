@@ -8,13 +8,12 @@ app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
 
 // ==========================================
-// 1. SETTINGS
+// 1. SETTINGS (Environment Variables se)
 // ==========================================
-const BOT_TOKEN = "9249944946:AAFDUnGFEvuvXZtno1o8YnTxXfQyNrv0S10";
-const CHAT_ID = "8634439078";
-
-// Admin password (default: admin123)
-const ADMIN_PASS_HASH = bcrypt.hashSync("admin123", 10);
+const BOT_TOKEN = process.env.BOT_TOKEN;
+const CHAT_ID = process.env.CHAT_ID;
+// Admin password (default: CHAMUNDAMA)
+const ADMIN_PASS_HASH = bcrypt.hashSync("CHAMUNDAMA", 10);
 
 let failedAttempts = 0;
 let lockUntil = 0;
