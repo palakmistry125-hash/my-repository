@@ -10,7 +10,7 @@ app.use(express.json());
 // ==========================================
 // 1. SETTINGS
 // ==========================================
-const BOT_TOKEN = "9249944946:AAHmmYumsM3r2s0VIhpYoNJXeXjiU-WjWt8";
+const BOT_TOKEN = "9249944946:AAFDUnGFEvuvXZtno1o8YnTxXfQyNrv0S10";
 const CHAT_ID = "8634439078";
 
 // Admin password (default: admin123)
