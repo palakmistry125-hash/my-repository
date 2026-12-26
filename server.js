@@ -1,125 +1,151 @@
-const express = require("express");
-const bcrypt = require("bcryptjs");
-const axios = require("axios");
-const path = require("path");
-
+const express = require('express');
+const path = require('path');
 const app = express();
-app.use(express.urlencoded({ extended: true }));
+
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
 // ==========================================
-// 1. SETTINGS (Environment Variables se)
+// 1. SETTINGS (Render Environment Variables)
 // ==========================================
 const BOT_TOKEN = process.env.BOT_TOKEN;
 const CHAT_ID = process.env.CHAT_ID;
-// Admin password (default: CHAMUNDAMA)
-const ADMIN_PASS_HASH = bcrypt.hashSync("CHAMUNDAMA", 10);
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123'; // Render me ADMIN_PASSWORD set karein
 
-let failedAttempts = 0;
-let lockUntil = 0;
-let isFrozen = false;
+const MAX_ATTEMPTS = 3;
+const LOCKOUT_MS = 3 * 60 * 1000; // 3 minutes
 
-// ==========================================
-// 2. TELEGRAM ALERT FUNCTION
-// ==========================================
-async function sendAlert(msg) {
-  console.log("ALERT:", msg);
-  if (!BOT_TOKEN || !CHAT_ID) return;
+// Track attempts by IP
+const loginAttempts = new Map();
 
-  const url = `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`;
+function getClientIp(req) {
+  return (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+}
+
+async function sendTelegramAlert(message) {
+  if (!BOT_TOKEN || !CHAT_ID) {
+    console.log('TELEGRAM ERROR: BOT_TOKEN ya CHAT_ID Render Environment Variables mein missing hai!');
+    return;
+  }
   try {
-    await axios.post(url, {
-      chat_id: CHAT_ID,
-      text: `SECURITY ALERT:\n${msg}`,
+    const url = `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: CHAT_ID, text: message })
     });
+    const data = await res.json();
+    if (!data.ok) {
+      console.log('TELEGRAM API ERROR:', data);
+    } else {
+      console.log('TELEGRAM ALERT SENT SUCCESSFULLY');
+    }
   } catch (err) {
-    console.log("Telegram Error:", err.message);
+    console.log('TELEGRAM FETCH ERROR:', err.message);
   }
 }
 
-// Freeze check middleware
-app.use((req, res, next) => {
-  if (isFrozen && !req.path.startsWith("/admin")) {
-    return res
-      .status(503)
-      .send("<h1 style='text-align:center;margin-top:50px;'>Website Temporarily Frozen by Admin</h1>");
-  }
-  next();
+// Main website
+app.get('/', (req, res) => {
+  res.sendFile(path.join(__dirname, 'index.html'));
 });
 
-// Main Website
-app.get("/", (req, res) => {
-  res.sendFile(path.join(__dirname, "index.html"));
+// Admin 1 (Firebase) se 3 failed attempts hone par direct alert route
+app.post('/api/alert', async (req, res) => {
+  const ip = getClientIp(req);
+  const source = req.body?.source || 'Admin 1 (Firebase)';
+  const msg = `⚠️ Security Alert!\n\nSource: ${source}\nStatus: 3 baar galat login attempt (3 min locked)\nIP: ${ip}\nTime: ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`;
+  await sendTelegramAlert(msg);
+  res.json({ ok: true });
 });
 
-// Admin Login Page
-app.get("/admin", (req, res) => {
-  if (Date.now() < lockUntil) {
-    const minsLeft = Math.ceil((lockUntil - Date.now()) / 60000);
-    return res.send(
-      `<h2 style='color:red;text-align:center;margin-top:50px;'>Account Locked! Try again in ${minsLeft} minute(s).</h2>`
-    );
-  }
+// Admin 2 Login Page
+app.get('/admin', (req, res) => {
+  const ip = getClientIp(req);
+  const record = loginAttempts.get(ip) || { count: 0, lockUntil: 0 };
+  const now = Date.now();
+  const isLocked = record.lockUntil > now;
+  const remainingSec = isLocked ? Math.ceil((record.lockUntil - now) / 1000) : 0;
 
   res.send(`
-    <div style="font-family:sans-serif;max-width:350px;margin:80px auto;padding:20px;border:1px solid #ccc;border-radius:8px;text-align:center;">
-      <h2>Admin Login</h2>
-      <form method="POST" action="/admin/login">
-        <input type="password" name="password" placeholder="Enter Password" required style="width:90%;padding:10px;margin-bottom:15px;" />
-        <button type="submit" style="padding:10px 25px;background:#007bff;color:#fff;border:none;border-radius:4px;cursor:pointer;">Login</button>
-      </form>
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="UTF-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <title>Admin 2 Login</title>
+      <style>
+        body { font-family: sans-serif; background: #1A0A00; color: #fff; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }
+        .box { background: #fff; color: #1A0A00; padding: 30px; border-radius: 16px; width: 90%; max-width: 360px; text-align: center; }
+        input { width: 100%; padding: 12px; margin: 12px 0; border: 2px solid #eee; border-radius: 8px; box-sizing: border-box; font-size: 15px; }
+        button { width: 100%; padding: 12px; background: #FF6B1A; color: #fff; border: none; border-radius: 8px; font-size: 16px; font-weight: bold; cursor: pointer; }
+        button:disabled { opacity: 0.6; cursor: not-allowed; }
+        .err { color: #d32f2f; margin-top: 10px; font-size: 14px; }
+        a { display: inline-block; margin-top: 14px; color: #666; font-size: 13px; text-decoration: none; }
+      </style>
+    </head>
+    <body>
+      <div class="box">
+        <h2>Admin 2 Login</h2>
+        <form method="POST" action="/admin/login">
+          <input type="password" name="password" placeholder="Enter Password" required ${isLocked ? 'disabled' : ''}>
+          <button type="submit" ${isLocked ? 'disabled' : ''}>Login</button>
+        </form>
+        ${isLocked ? `<p class="err" id="lockMsg">3 wrong attempts! Locked for ${Math.floor(remainingSec/60)}m ${remainingSec%60}s.</p>` : ''}
+        <a href="/">← Back to Website</a>
+      </div>
+      ${isLocked ? `<script>
+        let sec = ${remainingSec};
+        const el = document.getElementById('lockMsg');
+        const t = setInterval(() => {
+          sec--;
+          if (sec <= 0) { clearInterval(t); location.reload(); return; }
+          el.innerText = '3 wrong attempts! Locked for ' + Math.floor(sec/60) + 'm ' + (sec%60) + 's.';
+        }, 1000);
+      </script>` : ''}
+    </body>
+    </html>
+  `);
+});
+
+// Admin 2 Login POST
+app.post('/admin/login', async (req, res) => {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  let record = loginAttempts.get(ip) || { count: 0, lockUntil: 0 };
+
+  if (record.lockUntil > now) {
+    return res.redirect('/admin');
+  }
+
+  const enteredPassword = req.body?.password || '';
+  if (enteredPassword === ADMIN_PASSWORD) {
+    loginAttempts.delete(ip);
+    return res.send(`<h2>Admin 2 Login Successful!</h2><p><a href="/">← Back to Website</a></p>`);
+  }
+
+  record.count += 1;
+  if (record.count >= MAX_ATTEMPTS) {
+    record.lockUntil = now + LOCKOUT_MS;
+    record.count = 0;
+    loginAttempts.set(ip, record);
+
+    const msg = `⚠️ Security Alert!\n\nSource: Admin 2 (/admin)\nStatus: 3 baar galat password (3 min locked)\nIP: ${ip}\nTime: ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`;
+    await sendTelegramAlert(msg);
+
+    return res.redirect('/admin');
+  }
+
+  loginAttempts.set(ip, record);
+  res.send(`
+    <div style="font-family:sans-serif;text-align:center;margin-top:60px;">
+      <h3 style="color:#d32f2f;">Galat Password! (Attempt ${record.count}/${MAX_ATTEMPTS})</h3>
+      <a href="/admin">Try Again</a>
     </div>
   `);
 });
 
-// Admin Login Check
-app.post("/admin/login", async (req, res) => {
-  if (Date.now() < lockUntil) {
-    return res.send("<h3>Account is locked. Please wait.</h3>");
-  }
-
-  const { password } = req.body;
-  const isMatch = await bcrypt.compare(password || "", ADMIN_PASS_HASH);
-
-  if (isMatch) {
-    failedAttempts = 0;
-    return res.send(`
-      <div style="font-family:sans-serif;max-width:400px;margin:80px auto;padding:20px;border:1px solid #ccc;border-radius:8px;text-align:center;">
-        <h2>Admin Panel</h2>
-        <p>Website Status: <strong>${isFrozen ? "FROZEN" : "LIVE"}</strong></p>
-        <form method="POST" action="/admin/toggle-freeze">
-          <button type="submit" style="padding:12px 24px;background:${isFrozen ? "#28a745" : "#dc3545"};color:#fff;border:none;border-radius:5px;font-size:16px;cursor:pointer;">
-            ${isFrozen ? "UNFREEZE WEBSITE" : "FREEZE WEBSITE NOW"}
-          </button>
-        </form>
-      </div>
-    `);
-  } else {
-    failedAttempts++;
-    if (failedAttempts >= 3) {
-      lockUntil = Date.now() + 3 * 60 * 1000; // 3 minute lock
-      failedAttempts = 0;
-      await sendAlert("Someone entered the wrong Admin password 3 times! Admin panel locked for 3 minutes.");
-      return res.send(
-        "<h2 style='color:red;text-align:center;margin-top:50px;'>3 wrong attempts! Locked for 3 minutes. Alert sent.</h2>"
-      );
-    }
-    return res.send(
-      `<div style="text-align:center;margin-top:50px;"><h3 style="color:red;">Wrong password! Attempt ${failedAttempts}/3</h3><a href="/admin">Try Again</a></div>`
-    );
-  }
-});
-
-// Freeze / Unfreeze Toggle
-app.post("/admin/toggle-freeze", async (req, res) => {
-  isFrozen = !isFrozen;
-  await sendAlert(`Website was ${isFrozen ? "FROZEN" : "UNFROZEN"} from the Admin Panel.`);
-  res.send(
-    `<div style="text-align:center;margin-top:50px;font-family:sans-serif;"><h2>Website is now ${isFrozen ? "FROZEN" : "LIVE"}</h2><a href="/admin">Back to Admin</a></div>`
-  );
-});
-
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 10000;
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });
